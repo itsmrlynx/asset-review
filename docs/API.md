@@ -55,6 +55,7 @@ Send `Authorization: Bearer <password>` with every call, including media downloa
 
 - Video: MP4 with H.264, at most 50 MB. Photo: WebP, JPG or PNG, at most 10 MB. (1 MB = 1,048,576 bytes.)
 - Returns 201 with `{"id", "kind", "type", "size", "url"}`. Use the `id` within a day.
+- 429: today's media limit is reached. It resets at midnight UTC, see `Retry-After`. Downloads can answer this too.
 - 507: the site has reached its total storage limit (8 GB). 413: too large. 415: wrong type. 411: no `Content-Length`.
 
 ## Add a version

@@ -18,8 +18,9 @@
     }
   ],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "asset-review-media" }],
-  // Uploads are refused above this total, to stay inside R2's free 10 GB.
-  "vars": { "MAX_STORAGE_GB": "8" },
+  // These keep R2 free. Its free amounts are 10 GB, 1 million writes and 10 million reads a month.
+  // The daily limits stay below that in any 31 days, whichever day the billing month starts.
+  "vars": { "MAX_STORAGE_GB": "8", "MAX_DAILY_WRITES": "25000", "MAX_DAILY_READS": "250000" },
   "secrets": { "required": ["SITE_PASSWORD"] },
   "observability": { "enabled": true }
 }

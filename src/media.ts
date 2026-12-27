@@ -4,6 +4,10 @@ const MB = 1024 * 1024;
 export const MAX_VIDEO_BYTES = 50 * MB;
 export const MAX_PHOTO_BYTES = 10 * MB;
 
+const MAX_BOXES = 30;
+// Checking an upload reads its start, at most MAX_BOXES box headers, and the index.
+const READS_PER_UPLOAD = MAX_BOXES + 2;
+
 const REENCODE = "Re-encode it with: ffmpeg -i in.mp4 -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4";
 
 type Sniffed = { kind: "video" | "photo"; type: string };
@@ -26,7 +30,7 @@ async function readPart(env: Env, key: string, offset: number, length: number): 
 /** Finds the MP4 index ("moov") and checks that it lists an H.264 track. */
 async function isH264(env: Env, key: string, size: number): Promise<boolean> {
   let offset = 0;
-  for (let box = 0; box < 100 && offset + 8 <= size; box++) {
+  for (let box = 0; box < MAX_BOXES && offset + 8 <= size; box++) {
     const header = await readPart(env, key, offset, Math.min(16, size - offset));
     if (header.length < 8) return false;
     const view = new DataView(header.buffer, header.byteOffset, header.length);
@@ -54,9 +58,35 @@ export async function storage(env: Env): Promise<{ used: number; limit: number }
   return { used: row?.used ?? 0, limit: Number(env.MAX_STORAGE_GB) * 1e9 };
 }
 
-async function hasRoom(env: Env, size: number): Promise<boolean> {
-  const { used, limit } = await storage(env);
-  return used + size <= limit; // Also false if the limit is missing or not a number.
+/** Counts R2 operations before they happen, and refuses them once today's limit is reached. */
+async function countOperations(env: Env, writes: number, reads: number): Promise<void> {
+  const now = new Date();
+  const maxWrites = Number(env.MAX_DAILY_WRITES);
+  const maxReads = Number(env.MAX_DAILY_READS);
+  const row = await env.DB.prepare(
+    `INSERT INTO r2_usage (day, writes, reads) SELECT ?1, ?2, ?3 WHERE ?2 <= ?4 AND ?3 <= ?5
+     ON CONFLICT (day) DO UPDATE SET writes = writes + ?2, reads = reads + ?3
+       WHERE writes + ?2 <= ?4 AND reads + ?3 <= ?5
+     RETURNING day`,
+  )
+    .bind(now.toISOString().slice(0, 10), writes, reads, maxWrites, maxReads)
+    .first();
+  if (row) return;
+  const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  throw new HttpError(429, "The site's daily limit for media is reached, to avoid costs. It resets at midnight UTC.", {
+    "Retry-After": String(Math.ceil((midnight - now.getTime()) / 1000)),
+  });
+}
+
+/** Claims space for an upload in one step, so simultaneous uploads cannot pass the limit together. */
+async function reserve(env: Env, id: string, size: number): Promise<boolean> {
+  const { meta } = await env.DB.prepare(
+    `INSERT INTO media (id, kind, type, size, created_at)
+     SELECT ?1, 'video', 'pending', ?2, ?3 WHERE (SELECT COALESCE(SUM(size), 0) FROM media) + ?2 <= ?4`,
+  )
+    .bind(id, size, new Date().toISOString(), Number(env.MAX_STORAGE_GB) * 1e9)
+    .run();
+  return meta.changes > 0;
 }
 
 /** POST /api/uploads: the raw file is the request body and is streamed straight to R2. */
@@ -68,14 +98,15 @@ export async function upload(request: Request, env: Env, ctx: ExecutionContext):
   if (size > MAX_PHOTO_BYTES && request.headers.get("Content-Type")?.startsWith("image/")) {
     throw new HttpError(413, "Photos can be at most 10 MB.");
   }
-  if (!(await hasRoom(env, size))) {
+  await countOperations(env, 1, READS_PER_UPLOAD);
+
+  const id = crypto.randomUUID();
+  if (!(await reserve(env, id, size))) {
     await deleteUnused(env);
-    if (!(await hasRoom(env, size))) {
+    if (!(await reserve(env, id, size))) {
       throw new HttpError(507, `The site's ${env.MAX_STORAGE_GB} GB storage limit is reached. Nothing was uploaded.`);
     }
   }
-
-  const id = crypto.randomUUID();
   let found: Sniffed | null;
   try {
     await env.MEDIA.put(id, request.body);
@@ -85,11 +116,11 @@ export async function upload(request: Request, env: Env, ctx: ExecutionContext):
     if (found.kind === "video" && !(await isH264(env, id, size))) {
       throw new HttpError(415, `This MP4 is damaged or not H.264, so some browsers cannot play it. ${REENCODE}`);
     }
-    await env.DB.prepare("INSERT INTO media (id, kind, type, size, created_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, found.kind, found.type, size, new Date().toISOString())
-      .run();
+    await env.DB.prepare("UPDATE media SET kind = ?, type = ? WHERE id = ?").bind(found.kind, found.type, id).run();
   } catch (error) {
+    // The file goes first, so that a file in storage is always counted.
     await env.MEDIA.delete(id);
+    await env.DB.prepare("DELETE FROM media WHERE id = ?").bind(id).run();
     throw error;
   }
 
@@ -101,13 +132,16 @@ export async function upload(request: Request, env: Env, ctx: ExecutionContext):
 async function deleteUnused(env: Env): Promise<void> {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { results } = await env.DB.prepare(
-    `DELETE FROM media WHERE id IN
-       (SELECT id FROM media WHERE request_id IS NULL AND created_at < ? LIMIT 50)
-     RETURNING id`,
+    "SELECT id FROM media WHERE request_id IS NULL AND created_at < ? LIMIT 50",
   )
     .bind(cutoff)
     .all<{ id: string }>();
-  if (results.length) await env.MEDIA.delete(results.map((row) => row.id));
+  if (!results.length) return;
+  const ids = results.map((row) => row.id);
+  await env.MEDIA.delete(ids);
+  await env.DB.prepare("DELETE FROM media WHERE request_id IS NULL AND id IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(ids))
+    .run();
 }
 
 /** Returns null for "send the whole file" and "invalid" when the range lies outside the file. */
@@ -153,6 +187,7 @@ export async function serveMedia(request: Request, env: Env, id: string): Promis
   const status = range ? 206 : 200;
   if (request.method === "HEAD") return new Response(null, { status, headers });
 
+  await countOperations(env, 0, 1);
   const object = await env.MEDIA.get(id, range ? { range } : undefined);
   if (!object) throw new HttpError(404, "Media not found.");
   return new Response(object.body, { status, headers });
