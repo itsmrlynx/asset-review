@@ -13,8 +13,7 @@
     {
       "binding": "DB",
       "database_name": "asset-review",
-      // Paste the real ID here after `wrangler d1 create asset-review` (see README).
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "1f855d36-83d4-4d55-8109-360f7bae5829",
       "migrations_dir": "migrations"
     }
   ],
