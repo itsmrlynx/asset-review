@@ -203,7 +203,7 @@ async function ensureQueue(id) {
 // ---------- Login ----------
 
 function showLogin() {
-  document.title = "Log in · Asset review";
+  document.title = "Log in · elementalassetReview";
   const password = h("input", {
     type: "password", id: "password", name: "password", autocomplete: "current-password", required: true,
   });
@@ -211,7 +211,7 @@ function showLogin() {
   const error = h("p", { class: "form-error", role: "alert" });
   app.replaceChildren(
     h("main", { class: "login" },
-      h("h1", {}, "Asset review"),
+      h("h1", {}, "elementalassetReview"),
       h("form", {
         onsubmit: (event) => {
           event.preventDefault();
@@ -240,7 +240,7 @@ function showLogin() {
 
 function homePage(requests, storage) {
   const ready = requests.filter((r) => r.status === "ready");
-  document.title = ready.length ? `(${ready.length}) Asset review` : "Asset review";
+  document.title = ready.length ? `(${ready.length}) elementalassetReview` : "elementalassetReview";
 
   const list = h("ul", { class: "list" });
   const chips = h("div", { class: "chips", role: "group", "aria-label": "Filter by status" });
@@ -297,7 +297,7 @@ function homePage(requests, storage) {
 
   return [
     h("header", { class: "bar" },
-      h("strong", { class: "brand" }, "Asset review"),
+      h("strong", { class: "brand" }, "elementalassetReview"),
       h("button", { class: "button quiet", onclick: logout }, "Log out"),
     ),
     h("main", { class: "home" },
@@ -385,7 +385,7 @@ function confirmNoReference(question = "Create this request without a reference?
 }
 
 function newPage() {
-  document.title = "New request · Asset review";
+  document.title = "New request · elementalassetReview";
   let items = []; // { file, preview, status, ready: Promise, prepared, uploadedId, uploadedStills }
 
   const title = h("input", { id: "title", maxLength: 200, required: true, autocomplete: "off" });
@@ -496,7 +496,7 @@ function newPage() {
 // ---------- Import a zip with many requests ----------
 
 function importPage() {
-  document.title = "Import zip · Asset review";
+  document.title = "Import zip · elementalassetReview";
   let rows = []; // { request, items, status, element, done }
   let working = false;
 
@@ -716,7 +716,7 @@ function viewer(files, label) {
 function reviewPage(initial) {
   let request = initial;
   let shownVersion = request.versions.at(-1)?.number;
-  document.title = `${request.title} · Asset review`;
+  document.title = `${request.title} · elementalassetReview`;
   seen.mark(request);
 
   const root = h("main", { class: "review" });

@@ -1,4 +1,6 @@
-# asset-review
+# elementalassetReview
+
+Live at https://elementalassetreview.itsmrlynx.workers.dev
 
 A small private website for reviewing assets. The reviewer posts reference videos and photos, an AI agent uploads results, and the reviewer comments, requests changes or approves. It stores only videos and photos, never 3D models.
 
@@ -56,7 +58,7 @@ Do this once, from this folder.
 
 Then deploy from GitHub on every push:
 
-1. In the dashboard, open **Workers & Pages** > **asset-review** > **Settings** > **Builds** > **Connect**, and pick this repository.
+1. In the dashboard, open **Workers & Pages** > **elementalassetreview** > **Settings** > **Builds** > **Connect**, and pick this repository.
 2. Production branch: `main`. Build command: leave empty. Deploy command: `npx wrangler deploy`.
 3. Turn off builds for other branches, so a test branch never runs against your real data.
 
