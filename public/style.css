@@ -70,6 +70,7 @@ label, .label { font-weight: 600; }
 .file-name { overflow-wrap: anywhere; }
 
 .help { display: grid; gap: 8px; }
+.help .button { justify-self: start; }
 .help ul { padding-left: 20px; list-style: disc; }
 .help a, .imports a { color: var(--accent); }
 .imports li { display: flex; align-items: center; gap: 12px; padding: 12px; }

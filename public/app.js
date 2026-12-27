@@ -1,5 +1,6 @@
 import { agentPrompt } from "/agent-prompt.js";
 import { prepare } from "/media-prep.js";
+import { planningPrompt } from "/planning-prompt.js";
 import { requestsFromZip } from "/zip.js";
 
 const app = document.getElementById("app");
@@ -288,15 +289,7 @@ function homePage(requests, storage) {
     queue = ready.map((r) => r.id);
     go(`/requests/${queue[0]}`);
   };
-  const copy = async () => {
-    const prompt = agentPrompt(location.origin);
-    try {
-      await navigator.clipboard.writeText(prompt);
-      toast("Agent prompt copied. It does not contain the password.");
-    } catch {
-      showPrompt(prompt);
-    }
-  };
+  const copy = () => copyPrompt(agentPrompt(location.origin), "Agent prompt copied. It does not contain the password.");
   const logout = async (event) => {
     await run(event.currentTarget, () => api("/api/logout", {}));
     showLogin();
@@ -325,6 +318,15 @@ function homePage(requests, storage) {
         `Storage: ${(storage.used / 1e9).toFixed(2)} of ${storage.limit / 1e9} GB used`),
     ),
   ];
+}
+
+async function copyPrompt(prompt, message) {
+  try {
+    await navigator.clipboard.writeText(prompt);
+    toast(message);
+  } catch {
+    showPrompt(prompt);
+  }
 }
 
 /** Fallback for browsers that block copying. */
@@ -645,6 +647,11 @@ function importPage() {
         ),
         h("p", {}, "A video or photo outside any folder becomes its own request. Its file name is the title."),
         h("a", { href: "/example.zip", download: "example.zip" }, "Download an example zip"),
+        h("p", {}, "Planning with an AI agent? Give it this prompt and it will write the zip for you."),
+        h("button", {
+          type: "button", class: "button",
+          onclick: () => copyPrompt(planningPrompt, "Planning prompt copied"),
+        }, "Copy planning prompt"),
       ),
       picker, drop, summary, list, button,
     ),

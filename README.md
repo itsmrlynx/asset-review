@@ -24,6 +24,8 @@ requests.zip
 
 You see a preview first. The browser unpacks the zip, so the usual photo shrinking, still frames and limits apply. At most 200 requests per zip.
 
+**Copy planning prompt** on that page tells an AI agent how to plan assets and write such a zip.
+
 ## Run it locally
 
 Needs Node.js 22 or newer.
