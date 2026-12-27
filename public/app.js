@@ -87,16 +87,16 @@ async function api(path, body) {
 }
 
 /** fetch() cannot report upload progress, so this uses XMLHttpRequest. */
-function uploadFile(blob, onProgress = () => {}) {
+function uploadFile(blob, onProgress = () => {}, query = "") {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("POST", "/api/uploads");
+    request.open("POST", `/api/uploads${query}`);
     request.responseType = "json";
-    request.setRequestHeader("Content-Type", blob.type);
+    request.setRequestHeader("Content-Type", blob.type || "application/octet-stream");
     request.upload.onprogress = (event) => onProgress(event.loaded / event.total);
     request.onerror = () => reject(stopsImport(new Error("The upload was interrupted. Try again.")));
     request.onload = () => {
-      if (request.status === 201) resolve(request.response.id);
+      if (request.status === 201) resolve(request.response);
       else if (request.status === 401) reject(new LoggedOut());
       else {
         const error = new Error(request.response?.error ?? `Upload failed with error ${request.status}.`);
@@ -357,14 +357,17 @@ function showPrompt(prompt) {
 async function uploadReference(item, setStatus) {
   const percent = (part) => setStatus(`Uploading ${Math.round(part * 100)}%`);
   percent(0);
-  item.uploadedId ??= await uploadFile(item.prepared.blob, percent);
-  item.uploadedStills ??= [];
-  for (const still of item.prepared.stills.slice(item.uploadedStills.length)) {
+  item.uploadedId ??= (await uploadFile(item.prepared.blob, percent)).id;
+  const { stills } = item.prepared;
+  if (stills.length && !item.uploadedStills) {
+    // Sent as one file, which saves storage writes.
     setStatus("Uploading still frames…");
-    item.uploadedStills.push({ id: await uploadFile(still.blob), time: still.time });
+    const joined = new Blob(stills.map((still) => still.blob));
+    const { ids } = await uploadFile(joined, undefined, `?parts=${stills.map((still) => still.blob.size)}`);
+    item.uploadedStills = ids.map((id, i) => ({ id, time: stills[i].time }));
   }
   setStatus("Uploaded");
-  return { id: item.uploadedId, ...(item.uploadedStills.length && { stills: item.uploadedStills }) };
+  return { id: item.uploadedId, ...(item.uploadedStills && { stills: item.uploadedStills }) };
 }
 
 /** Resolves to true only if the user chooses to go on without a reference. */
@@ -396,7 +399,7 @@ function newPage() {
   const title = h("input", { id: "title", maxLength: 200, required: true, autocomplete: "off" });
   const notes = h("textarea", { id: "notes", rows: 7, maxLength: 10000 });
   const picker = h("input", {
-    type: "file", id: "files", multiple: true, accept: "video/mp4,image/webp,image/jpeg,image/png",
+    type: "file", id: "files", multiple: true, accept: "video/mp4,video/quicktime,image/webp,image/jpeg,image/png",
     onchange: () => {
       add(picker.files);
       picker.value = "";
@@ -433,8 +436,9 @@ function newPage() {
           },
         }, "Remove"),
       );
-      setStatus(item, isVideo ? "Capturing still frames…" : "Shrinking photo…");
-      item.ready = prepare(file).then(
+      setStatus(item, isVideo ? "Preparing video…" : "Shrinking photo…");
+      const progress = (part) => setStatus(item, `Compressing video ${Math.round(part * 100)}%`);
+      item.ready = prepare(file, progress).then(
         (prepared) => {
           item.prepared = prepared;
           const size = `${(prepared.blob.size / 1024 / 1024).toFixed(1)} MB`;
@@ -483,7 +487,7 @@ function newPage() {
     },
   },
     h("strong", {}, "Add videos or photos"),
-    h("span", { class: "muted" }, "MP4 up to 50 MB. Photos are shrunk to WebP for you."),
+    h("span", { class: "muted" }, "MP4, MOV, WebP, JPG or PNG. Large files are made smaller for you."),
   );
 
   const form = h("form", { class: "new-form", onsubmit: submit },
@@ -587,7 +591,8 @@ function importPage() {
       const item = (row.items[index] ??= {});
       if (!item.prepared) {
         setStatus(row, `${label}preparing…`);
-        item.prepared = await prepare(await file.load());
+        const progress = (part) => setStatus(row, `${label}compressing video ${Math.round(part * 100)}%`);
+        item.prepared = await prepare(await file.load(), progress);
       }
       references.push(await uploadReference(item, (message) => setStatus(row, label + message.toLowerCase())));
     }
@@ -667,6 +672,30 @@ function importPage() {
 
 const drafts = new Map(); // Unsent comment text per request, kept while moving around.
 
+// Small videos are loaded once and completely, so playing, looping and seeking cost no further storage reads.
+const LOAD_WHOLE = 15 * 1024 * 1024;
+const loadedVideos = new Map();
+function videoUrl(file) {
+  const direct = `/media/${file.id}`;
+  if (file.size > LOAD_WHOLE) return Promise.resolve(direct);
+  const url = loadedVideos.get(file.id) ?? fetch(direct)
+    .then((response) => (response.ok ? response.blob() : Promise.reject(response.status)))
+    .then((blob) => URL.createObjectURL(blob))
+    .catch(() => {
+      loadedVideos.delete(file.id);
+      return direct;
+    });
+  // Keeps the most recently used ones and frees the memory of the others.
+  loadedVideos.delete(file.id);
+  loadedVideos.set(file.id, url);
+  if (loadedVideos.size > 8) {
+    const [oldest, old] = loadedVideos.entries().next().value;
+    loadedVideos.delete(oldest);
+    old.then((address) => address.startsWith("blob:") && URL.revokeObjectURL(address));
+  }
+  return url;
+}
+
 /** Shows one file large, with small buttons to switch when there are several. */
 function viewer(files, label) {
   const stage = h("div", { class: "stage" });
@@ -678,11 +707,13 @@ function viewer(files, label) {
     video = null;
     if (file.kind === "video") {
       video = h("video", {
-        // The tiny offset makes phones show the first frame instead of a blank box.
-        src: `/media/${file.id}#t=0.01`, controls: true, playsInline: true, loop: true, preload: "metadata",
+        poster: file.stills?.length ? `/media/${file.stills[0].id}` : null, controls: true, playsInline: true, loop: true, preload: "metadata",
         "aria-label": `${label} video ${index + 1}`,
       });
       stage.replaceChildren(video);
+      const element = video;
+      // The tiny offset makes phones show the first frame instead of a blank box.
+      videoUrl(file).then((url) => (element.src = `${url}#t=0.01`));
       stage.dispatchEvent(new CustomEvent("video", { detail: video }));
     } else {
       stage.replaceChildren(

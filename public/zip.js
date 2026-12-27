@@ -1,7 +1,7 @@
 // Reads a zip in the browser and turns it into a list of requests. Files are unpacked one at a time.
 
 const MB = 1024 * 1024;
-const TYPES = { mp4: "video/mp4", webp: "image/webp", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
+const TYPES = { mp4: "video/mp4", mov: "video/quicktime", webp: "image/webp", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
 const MAX_REQUESTS = 200;
 const MAX_FILES = 10;
 const MAX_NOTES = 10_000;
@@ -106,7 +106,7 @@ export async function requestsFromZip(zip) {
             request.warnings.push(`${name} was skipped: ${error.message}.`);
           }
         }
-      } else if (!type) request.warnings.push(`${name} was skipped. Use MP4, WebP, JPG or PNG.`);
+      } else if (!type) request.warnings.push(`${name} was skipped. Use MP4, MOV, WebP, JPG or PNG.`);
       else if (entry.size > MAX_FILE) request.warnings.push(`${name} was skipped. It is over 50 MB.`);
       else if (request.files.length >= MAX_FILES) request.warnings.push(`${name} was skipped. The most is ${MAX_FILES} files.`);
       else {

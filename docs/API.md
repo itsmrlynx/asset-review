@@ -4,6 +4,7 @@ Send `Authorization: Bearer <password>` with every call, including media downloa
 
 | Call | Who | What it does |
 | --- | --- | --- |
+| `GET /api/instructions` | both | The current instructions for the agent, as plain text |
 | `GET /api/work` | both | Requests that need work, oldest first |
 | `GET /api/requests/{id}` | both | One request |
 | `GET /api/requests` | both | Short summaries, newest update first |
@@ -57,6 +58,7 @@ Send `Authorization: Bearer <password>` with every call, including media downloa
 `POST /api/uploads` takes the raw file as the body (no form, no base64) and needs `Content-Length`. The type is detected from the content.
 
 - Video: MP4 with H.264, at most 50 MB. Photo: WebP, JPG or PNG, at most 10 MB. (1 MB = 1,048,576 bytes.)
+- Several photos can share one file, which saves storage writes: send them joined together with `?parts=1200,3400`, the size of each in bytes. At most 8 photos and 10 MB together. Returns `{"ids": [...]}` in the same order.
 - Returns 201 with `{"id", "kind", "type", "size", "url"}`. Use the `id` within a day.
 - 429: today's media limit is reached. It resets at midnight UTC, see `Retry-After`. Downloads can answer this too.
 - 507: the site has reached its total storage limit (8 GB). 413: too large. 415: wrong type. 411: no `Content-Length`.

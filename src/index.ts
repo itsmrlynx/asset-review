@@ -1,5 +1,6 @@
 import { authenticate, checkPassword, clearedCookie, sessionCookie } from "./auth";
 import { HttpError, json, readJson } from "./http";
+import { instructions } from "./instructions";
 import { cleanUp, serveMedia, upload } from "./media";
 import {
   addComment,
@@ -36,6 +37,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   switch (`${method} ${pathname}`) {
     case "POST /api/logout":
       return json({ ok: true }, 200, { "Set-Cookie": clearedCookie });
+    case "GET /api/instructions":
+      return new Response(instructions(origin), {
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+      });
     case "GET /api/work":
       return getWork(env, origin);
     case "POST /api/uploads":

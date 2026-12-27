@@ -17,7 +17,7 @@ test("everything is refused without the password", async () => {
   const forged = `__Host-session=9999999999.${"A".repeat(43)}`;
   for (const headers of [{}, { Cookie: expired }, { Cookie: forged }]) {
     const stranger = client(server.url, headers);
-    for (const path of ["/api/work", "/api/requests", "/api/requests/1", "/api/nothing", `/media/${data.id}`]) {
+    for (const path of ["/api/work", "/api/instructions", "/api/requests", "/api/requests/1", "/api/nothing", `/media/${data.id}`]) {
       assert.equal((await stranger.get(path)).status, 401, path);
     }
     for (const path of ["requests", "requests/1/versions", "requests/1/comments", "requests/1/status", "logout"]) {
@@ -35,6 +35,13 @@ test("another website cannot use the login cookie, and the agent cannot create r
   assert.equal((await client(server.url, { Cookie, Origin: server.url }).post("/api/logout")).status, 200);
   const agent = client(server.url, { Authorization: `Bearer ${PASSWORD}` });
   assert.equal((await agent.post("/api/requests", { title: "x" })).status, 403);
+});
+
+test("the agent can read its instructions, without the password in them", async () => {
+  const response = await fetch(`${server.url}/api/instructions`, { headers: { Authorization: `Bearer ${PASSWORD}` } });
+  const text = await response.text();
+  assert.ok(text.includes(`${server.url}/api/work`) && text.includes("Never approve"));
+  assert.ok(!text.includes(PASSWORD));
 });
 
 test("pages have security headers", async () => {

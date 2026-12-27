@@ -1,7 +1,9 @@
-// Prepares files in the browser before upload: shrinks photos and takes stills from videos.
+// Prepares files in the browser before upload: shrinks photos and videos, and takes stills from videos.
+
+import { shrinkVideo } from "/video.js";
 
 const MB = 1024 * 1024;
-const MAX_VIDEO = 50 * MB;
+const MAX_VIDEO_INPUT = 500 * MB; // Before compressing. The server accepts 50 MB.
 const MAX_PHOTO = 10 * MB;
 const MAX_WIDTH = 1920;
 const STILLS = 6;
@@ -83,14 +85,20 @@ async function captureStills(file) {
 }
 
 /** Returns { kind, blob, stills } or throws an Error with a message for the user. */
-export async function prepare(file) {
+export async function prepare(file, onProgress) {
   if (file.type.startsWith("image/")) return { kind: "photo", blob: await preparePhoto(file), stills: [] };
-  if (file.type !== "video/mp4") {
-    throw new Error(`${file.name}: use an MP4 video (H.264), or a WebP, JPG or PNG photo.`);
+  if (!["video/mp4", "video/quicktime"].includes(file.type)) {
+    throw new Error(`${file.name}: use an MP4 or MOV video, or a WebP, JPG or PNG photo.`);
   }
-  if (file.size > MAX_VIDEO) throw new Error(`${file.name}: videos can be at most 50 MB.`);
+  if (file.size > MAX_VIDEO_INPUT) throw new Error(`${file.name}: videos can be at most 500 MB before compressing.`);
+  let blob;
   try {
-    return { kind: "video", blob: file, stills: await captureStills(file) };
+    blob = await shrinkVideo(file, onProgress);
+  } catch (error) {
+    throw new Error(`${file.name}: ${error.message}.`);
+  }
+  try {
+    return { kind: "video", blob, stills: await captureStills(blob) };
   } catch {
     throw new Error(`${file.name}: this browser cannot play the video. Convert it to MP4 with H.264.`);
   }

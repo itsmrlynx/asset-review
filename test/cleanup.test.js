@@ -13,9 +13,15 @@ async function scenario(hours, check) {
     const video = server.ffmpeg("clip.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p");
     const photo = server.ffmpeg("photo.webp", "-frames:v", "1");
     const upload = async (bytes) => (await agent.upload(bytes)).data.id;
+    const uploadStills = async () => {
+      const body = Buffer.concat([photo, photo]);
+      const path = `/api/uploads?parts=${photo.length},${photo.length}`;
+      const response = await fetch(server.url + path, { method: "POST", body, headers: auth });
+      return (await response.json()).ids.map((id, i) => ({ id, time: i }));
+    };
 
     const make = async (title) => {
-      const references = [{ id: await upload(video), stills: [{ id: await upload(photo), time: 1 }] }];
+      const references = [{ id: await upload(video), stills: await uploadStills() }];
       const { data } = await reviewer.post("/api/requests", { title, notes: "Keep me", references });
       await agent.post(`/api/requests/${data.id}/versions`, { note: "v1", media: [await upload(video)] });
       const path = `/api/requests/${data.id}`;
@@ -25,9 +31,14 @@ async function scenario(hours, check) {
     const [approved, open] = [await make("Approved"), await make("Open")];
     const act = (action) => reviewer.post(`${approved}/status`, { action, version: 1 });
     assert.equal((await act("approve")).status, 200);
-    const file = (await reviewer.get(approved)).data.versions[0].media[0].url;
+    const before = (await reviewer.get(approved)).data;
+    const files = [before.versions[0].media[0].url, before.references[0].url, before.references[0].stills[1].url];
     const runJob = async () => assert.ok((await fetch(`${server.url}/cdn-cgi/handler/scheduled`)).ok);
-    const fileStatus = async () => (await fetch(file, { headers: auth })).status;
+    const fileStatus = async () => {
+      const statuses = await Promise.all(files.map(async (file) => (await fetch(file, { headers: auth })).status));
+      assert.equal(new Set(statuses).size, 1, "all files share one fate");
+      return statuses[0];
+    };
     await check({ reviewer, approved, open, act, runJob, fileStatus });
   } finally {
     await server.stop();
@@ -48,7 +59,7 @@ test("files go after the waiting time, text stays, and other requests are untouc
     assert.equal((await act("reopen")).status, 409);
 
     const other = (await reviewer.get(open)).data;
-    assert.equal(other.references[0].stills.length, 1);
+    assert.equal(other.references[0].stills.length, 2);
     assert.equal(other.versions[0].media.length, 1);
     assert.equal((await reviewer.get("/api/requests")).data.storage.used, before / 2);
     await runJob(); // Nothing left to do.

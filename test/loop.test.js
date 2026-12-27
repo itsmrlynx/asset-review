@@ -143,6 +143,29 @@ test("media supports ranges", async () => {
   assert.equal((await get({}, "HEAD")).headers.get("Accept-Ranges"), "bytes");
 });
 
+test("photos can share one stored file", async () => {
+  const jpg = server.ffmpeg("part.jpg", "-frames:v", "1");
+  const send = (parts, ...files) =>
+    fetch(`${server.url}/api/uploads?parts=${parts}`, {
+      method: "POST", body: Buffer.concat(files), headers: { Authorization: `Bearer ${PASSWORD}` },
+    });
+  const response = await send([photo.length, jpg.length], photo, jpg);
+  assert.equal(response.status, 201);
+  const { ids } = await response.json();
+  const load = (id, headers) =>
+    fetch(`${server.url}/media/${id}`, { headers: { Authorization: `Bearer ${PASSWORD}`, ...headers } });
+  for (const [id, original, type] of [[ids[0], photo, "image/webp"], [ids[1], jpg, "image/jpeg"]]) {
+    const whole = await load(id);
+    assert.equal(whole.headers.get("Content-Type"), type);
+    assert.ok(original.equals(Buffer.from(await whole.arrayBuffer())));
+    const part = await load(id, { Range: "bytes=5-14" });
+    assert.ok(original.subarray(5, 15).equals(Buffer.from(await part.arrayBuffer())));
+  }
+  assert.equal((await send([photo.length, 5], photo, jpg)).status, 400, "wrong total");
+  assert.equal((await send(["x"], photo)).status, 400);
+  assert.equal((await send([photo.length, video.length], photo, video)).status, 415, "video inside");
+});
+
 test("file types and size limits are enforced", async () => {
   const MB = 1024 * 1024;
   const padded = (start, size) => {

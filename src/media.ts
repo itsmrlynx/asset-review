@@ -4,6 +4,8 @@ const MB = 1024 * 1024;
 export const MAX_VIDEO_BYTES = 50 * MB;
 export const MAX_PHOTO_BYTES = 10 * MB;
 
+const START_BYTES = 256 * 1024;
+const MAX_PARTS = 8;
 const MAX_BOXES = 30;
 // Checking an upload reads its start, at most MAX_BOXES box headers, and the index.
 const READS_PER_UPLOAD = MAX_BOXES + 2;
@@ -28,10 +30,13 @@ async function readPart(env: Env, key: string, offset: number, length: number): 
 }
 
 /** Finds the MP4 index ("moov") and checks that it lists an H.264 track. */
-async function isH264(env: Env, key: string, size: number): Promise<boolean> {
+async function isH264(env: Env, key: string, size: number, start: Uint8Array): Promise<boolean> {
+  // Most indexes are near the start, which is loaded already. Only the rest costs another read.
+  const read = async (offset: number, length: number) =>
+    offset + length <= start.length ? start.subarray(offset, offset + length) : readPart(env, key, offset, length);
   let offset = 0;
   for (let box = 0; box < MAX_BOXES && offset + 8 <= size; box++) {
-    const header = await readPart(env, key, offset, Math.min(16, size - offset));
+    const header = await read(offset, Math.min(16, size - offset));
     if (header.length < 8) return false;
     const view = new DataView(header.buffer, header.byteOffset, header.length);
     let length = view.getUint32(0);
@@ -40,7 +45,7 @@ async function isH264(env: Env, key: string, size: number): Promise<boolean> {
     if (length < 8 || offset + length > size) return false;
 
     if (new TextDecoder("latin1").decode(header.subarray(4, 8)) === "moov") {
-      const moov = new TextDecoder("latin1").decode(await readPart(env, key, offset, Math.min(length, 8 * MB)));
+      const moov = new TextDecoder("latin1").decode(await read(offset, Math.min(length, 8 * MB)));
       // Each track has an "stsd" box; its first entry's codec name sits 16 bytes after that word.
       for (let at = moov.indexOf("stsd"); at !== -1; at = moov.indexOf("stsd", at + 4)) {
         if (["avc1", "avc3"].includes(moov.slice(at + 16, at + 20))) return true;
@@ -89,6 +94,63 @@ async function reserve(env: Env, id: string, size: number): Promise<boolean> {
   return meta.changes > 0;
 }
 
+/** Reserves space and returns the ID for a new upload. */
+async function claimSpace(env: Env, size: number): Promise<string> {
+  const id = crypto.randomUUID();
+  if (await reserve(env, id, size)) return id;
+  await deleteUnused(env);
+  if (await reserve(env, id, size)) return id;
+  throw new HttpError(507, `The site's ${env.MAX_STORAGE_GB} GB storage limit is reached. Nothing was uploaded.`);
+}
+
+async function discard(env: Env, id: string): Promise<void> {
+  // The file goes first, so that a file in storage is always counted.
+  await env.MEDIA.delete(id);
+  await env.DB.prepare("DELETE FROM media WHERE id = ?").bind(id).run();
+}
+
+/**
+ * POST /api/uploads?parts=1200,3400: several photos joined into one body, with the size of each.
+ * They are stored as one file, so they cost one write together, but each gets its own ID.
+ */
+async function uploadParts(body: ReadableStream, env: Env, size: number, list: string): Promise<Response> {
+  const sizes = list.split(",").map(Number);
+  if (sizes.length > MAX_PARTS || !sizes.every((n) => Number.isInteger(n) && n > 0)) {
+    throw new HttpError(400, `"parts" must list the sizes of 1 to ${MAX_PARTS} photos.`);
+  }
+  if (sizes.reduce((sum, n) => sum + n, 0) !== size) throw new HttpError(400, '"parts" must add up to the body size.');
+  if (size > MAX_PHOTO_BYTES) throw new HttpError(413, "Photos sent together can be at most 10 MB in total.");
+
+  await countOperations(env, 1, 1);
+  const key = await claimSpace(env, size);
+  try {
+    await env.MEDIA.put(key, body);
+    const bytes = await readPart(env, key, 0, size);
+    let start = 0;
+    const photos = sizes.map((length) => {
+      const found = sniff(bytes.subarray(start, start + 16));
+      if (found?.kind !== "photo") throw new HttpError(415, "Only WebP, JPG and PNG photos can be sent together.");
+      const photo = { id: crypto.randomUUID(), type: found.type, length, start };
+      start += length;
+      return photo;
+    });
+    const at = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM media WHERE id = ?").bind(key), // The reservation, replaced by the photos.
+      ...photos.map((photo) =>
+        env.DB.prepare(
+          `INSERT INTO media (id, kind, type, size, created_at, file_key, file_start)
+           VALUES (?, 'photo', ?, ?, ?, ?, ?)`,
+        ).bind(photo.id, photo.type, photo.length, at, key, photo.start),
+      ),
+    ]);
+    return json({ ids: photos.map((photo) => photo.id) }, 201);
+  } catch (error) {
+    await discard(env, key);
+    throw error;
+  }
+}
+
 /** POST /api/uploads: the raw file is the request body and is streamed straight to R2. */
 export async function upload(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const size = Number(request.headers.get("Content-Length") ?? NaN);
@@ -98,29 +160,24 @@ export async function upload(request: Request, env: Env, ctx: ExecutionContext):
   if (size > MAX_PHOTO_BYTES && request.headers.get("Content-Type")?.startsWith("image/")) {
     throw new HttpError(413, "Photos can be at most 10 MB.");
   }
-  await countOperations(env, 1, READS_PER_UPLOAD);
+  const parts = new URL(request.url).searchParams.get("parts");
+  if (parts !== null) return uploadParts(request.body, env, size, parts);
 
-  const id = crypto.randomUUID();
-  if (!(await reserve(env, id, size))) {
-    await deleteUnused(env);
-    if (!(await reserve(env, id, size))) {
-      throw new HttpError(507, `The site's ${env.MAX_STORAGE_GB} GB storage limit is reached. Nothing was uploaded.`);
-    }
-  }
+  await countOperations(env, 1, READS_PER_UPLOAD);
+  const id = await claimSpace(env, size);
   let found: Sniffed | null;
   try {
     await env.MEDIA.put(id, request.body);
-    found = sniff(await readPart(env, id, 0, Math.min(size, 16)));
+    const start = await readPart(env, id, 0, Math.min(size, START_BYTES));
+    found = sniff(start.subarray(0, 16));
     if (!found) throw new HttpError(415, "Only MP4 (H.264), WebP, JPG and PNG files are accepted.");
     if (found.kind === "photo" && size > MAX_PHOTO_BYTES) throw new HttpError(413, "Photos can be at most 10 MB.");
-    if (found.kind === "video" && !(await isH264(env, id, size))) {
+    if (found.kind === "video" && !(await isH264(env, id, size, start))) {
       throw new HttpError(415, `This MP4 is damaged or not H.264, so some browsers cannot play it. ${REENCODE}`);
     }
     await env.DB.prepare("UPDATE media SET kind = ?, type = ? WHERE id = ?").bind(found.kind, found.type, id).run();
   } catch (error) {
-    // The file goes first, so that a file in storage is always counted.
-    await env.MEDIA.delete(id);
-    await env.DB.prepare("DELETE FROM media WHERE id = ?").bind(id).run();
+    await discard(env, id);
     throw error;
   }
 
@@ -132,13 +189,14 @@ export async function upload(request: Request, env: Env, ctx: ExecutionContext):
 async function deleteUnused(env: Env): Promise<void> {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { results } = await env.DB.prepare(
-    "SELECT id FROM media WHERE request_id IS NULL AND created_at < ? LIMIT 50",
+    `SELECT id, COALESCE(file_key, id) AS file FROM media m WHERE request_id IS NULL AND created_at < ?
+     AND NOT EXISTS (SELECT 1 FROM media o WHERE o.file_key = m.file_key AND o.request_id IS NOT NULL) LIMIT 50`,
   )
     .bind(cutoff)
-    .all<{ id: string }>();
+    .all<{ id: string; file: string }>();
   if (!results.length) return;
   const ids = results.map((row) => row.id);
-  await env.MEDIA.delete(ids);
+  await env.MEDIA.delete([...new Set(results.map((row) => row.file))]);
   await env.DB.prepare("DELETE FROM media WHERE request_id IS NULL AND id IN (SELECT value FROM json_each(?))")
     .bind(JSON.stringify(ids))
     .run();
@@ -163,8 +221,14 @@ async function deleteApproved(env: Env): Promise<void> {
      WHERE r.files_deleted_at IS NOT NULL LIMIT 100`,
   ).all<{ id: number }>();
   for (const { id } of results) {
-    const media = await env.DB.prepare("SELECT id FROM media WHERE request_id = ?").bind(id).all<{ id: string }>();
-    const keys = media.results.map((row) => row.id);
+    // A shared file stays while anything outside this request still uses it.
+    const media = await env.DB.prepare(
+      `SELECT DISTINCT COALESCE(file_key, id) AS file FROM media m WHERE request_id = ?1
+       AND NOT EXISTS (SELECT 1 FROM media o WHERE o.file_key = m.file_key AND o.request_id IS NOT ?1)`,
+    )
+      .bind(id)
+      .all<{ file: string }>();
+    const keys = media.results.map((row) => row.file);
     for (let i = 0; i < keys.length; i += 1000) await env.MEDIA.delete(keys.slice(i, i + 1000));
     await env.DB.batch([
       env.DB.prepare("UPDATE comments SET media_id = NULL WHERE request_id = ?").bind(id),
@@ -191,9 +255,9 @@ function parseRange(header: string | null, size: number): { offset: number; leng
 
 /** GET /media/{id}, with range support so that video seeking works. */
 export async function serveMedia(request: Request, env: Env, id: string): Promise<Response> {
-  const media = await env.DB.prepare("SELECT type, size FROM media WHERE id = ?")
+  const media = await env.DB.prepare("SELECT type, size, file_key, file_start FROM media WHERE id = ?")
     .bind(id)
-    .first<{ type: string; size: number }>();
+    .first<{ type: string; size: number; file_key: string | null; file_start: number }>();
   if (!media) throw new HttpError(404, "Media not found.");
 
   const etag = `"${id}"`;
@@ -223,7 +287,9 @@ export async function serveMedia(request: Request, env: Env, id: string): Promis
   if (request.method === "HEAD") return new Response(null, { status, headers });
 
   await countOperations(env, 0, 1);
-  const object = await env.MEDIA.get(id, range ? { range } : undefined);
+  const { offset, length } = range ?? { offset: 0, length: media.size };
+  const part = range || media.file_key ? { range: { offset: media.file_start + offset, length } } : undefined;
+  const object = await env.MEDIA.get(media.file_key ?? id, part);
   if (!object) throw new HttpError(404, "Media not found.");
   return new Response(object.body, { status, headers });
 }

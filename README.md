@@ -4,9 +4,9 @@ Live at https://ass3treview.itsmrlynx.workers.dev
 
 A small private website for reviewing assets. The reviewer posts reference videos and photos, an AI agent uploads results, and the reviewer comments, requests changes or approves. It stores only videos and photos, never 3D models.
 
-One Cloudflare Worker serves the site (`public/`) and the API (`src/`). Data is in D1, media is in R2. The only packages are development tools (Wrangler and TypeScript).
+One Cloudflare Worker serves the site (`public/`) and the API (`src/`). Data is in D1, media is in R2. The only packages are development tools (Wrangler and TypeScript). `public/vendor/` holds [Mediabunny](https://mediabunny.dev) (MPL-2.0), which compresses videos in the browser and is loaded only when a video is added.
 
-The API is described in [docs/API.md](docs/API.md). To set up an agent, press **Copy agent prompt** on the home page.
+The API is described in [docs/API.md](docs/API.md). To set up an agent, press **Copy agent prompt** on the home page. That short prompt makes the agent read the full instructions from the site on every run, so after changing `src/instructions.ts` nobody has to copy it again.
 
 ## Import many requests at once
 
