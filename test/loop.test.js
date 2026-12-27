@@ -94,12 +94,21 @@ test("work is oldest first and the home list is newest update first", async () =
   assert.deepEqual(list.slice(0, 2), ids.toReversed());
 });
 
+test("references are optional", async () => {
+  for (const extra of [{}, { references: [] }]) {
+    const created = await reviewer.post("/api/requests", { title: "Notes only", ...extra });
+    assert.equal(created.status, 201);
+    assert.deepEqual(created.data.references, []);
+  }
+  assert.ok((await agent.get("/api/work")).data.work.some((r) => r.title === "Notes only"));
+});
+
 test("bad requests are explained, not stored", async () => {
   const before = (await reviewer.get("/api/requests")).data.requests.length;
   const id = await uploaded(reviewer, photo);
   const bad = [
     { title: "", references: [{ id }] },
-    { title: "x", references: [] },
+    { title: "x", references: "nope" },
     { title: "x", references: [{ id: "nope" }] },
     { title: "x", references: [null] },
     { title: "x", references: [{ id }, { id }] },

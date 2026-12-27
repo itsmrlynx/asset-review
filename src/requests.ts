@@ -153,13 +153,18 @@ async function findUploads(env: Env, ids: unknown, name: string, max: number): P
   });
 }
 
-/** POST /api/requests { title, notes, references: [{ id, stills?: [{ id, time }] }] } */
+/** POST /api/requests { title, notes, references?: [{ id, stills?: [{ id, time }] }] } */
 export async function createRequest(request: Request, env: Env, origin: string): Promise<Response> {
   const body = await readJson(request);
   const title = text(body, "title", 200, true);
   const notes = text(body, "notes", 10_000);
-  const references = (Array.isArray(body.references) ? body.references : []) as Body[];
-  const uploads = await findUploads(env, references.map((r) => r?.id), "references", MAX_MEDIA);
+  if (body.references !== undefined && !Array.isArray(body.references)) {
+    throw new HttpError(400, '"references" must be a list.');
+  }
+  const references = (body.references ?? []) as Body[];
+  const uploads = references.length
+    ? await findUploads(env, references.map((r) => r?.id), "references", MAX_MEDIA)
+    : [];
 
   const stills: { id: string; of: string; time: number }[] = [];
   for (const [index, reference] of references.entries()) {
@@ -185,7 +190,7 @@ export async function createRequest(request: Request, env: Env, origin: string):
     .first<{ id: number }>();
   if (!created) throw new Error("Insert returned no row");
 
-  await env.DB.batch([
+  const attach = [
     ...uploads.map((u, i) =>
       env.DB.prepare("UPDATE media SET request_id = ?, position = ? WHERE id = ?").bind(created.id, i, u.id),
     ),
@@ -194,7 +199,8 @@ export async function createRequest(request: Request, env: Env, origin: string):
         "UPDATE media SET request_id = ?, position = ?, still_of = ?, still_time = ? WHERE id = ?",
       ).bind(created.id, i, s.of, s.time, s.id),
     ),
-  ]);
+  ];
+  if (attach.length) await env.DB.batch(attach); // D1 refuses an empty batch.
   return json(await loadRequest(env, origin, created.id), 201);
 }
 

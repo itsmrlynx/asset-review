@@ -69,7 +69,7 @@ Send `Authorization: Bearer <password>` with every call, including media downloa
 
 ## Create a request
 
-`POST /api/requests` with `{"title", "notes", "references": [{"id": "upload id", "stills": [{"id": "upload id", "time": 1.5}]}]}`.
+`POST /api/requests` with `{"title", "notes", "references": [{"id": "upload id", "stills": [{"id": "upload id", "time": 1.5}]}]}`. Only the title is required.
 
 ## Decide
 

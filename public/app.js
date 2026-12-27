@@ -267,7 +267,7 @@ function homePage(requests) {
         ? rows
         : [h("li", { class: "empty" }, requests.length
             ? "No requests with this status."
-            : "No requests yet. Create the first one with a reference video or photo.")]),
+            : "No requests yet. Create the first one.")]),
     );
   };
   drawList();
@@ -327,6 +327,28 @@ function showPrompt(prompt) {
 }
 
 // ---------- New request ----------
+
+/** Resolves to true only if the user chooses to go on without a reference. */
+function confirmNoReference() {
+  return new Promise((resolve) => {
+    const dialog = h("dialog", {
+      "aria-labelledby": "confirm-title",
+      onclose: () => {
+        dialog.remove();
+        resolve(dialog.returnValue === "yes");
+      },
+    },
+      h("h2", { id: "confirm-title" }, "Create this request without a reference?"),
+      h("p", {}, "The agent will only have your title and notes to work from."),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "button primary", onclick: () => dialog.close() }, "Go back and add one"),
+        h("button", { type: "button", class: "button", onclick: () => dialog.close("yes") }, "Create without reference"),
+      ),
+    );
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
 
 function newPage() {
   document.title = "New request · Asset review";
@@ -403,7 +425,7 @@ function newPage() {
   const submit = (event) => {
     event.preventDefault();
     run(button, async () => {
-      if (!items.length) throw new Error("Add at least one reference video or photo.");
+      if (!items.length && !(await confirmNoReference())) return;
       const chosen = [...items];
       form.inert = true;
       try {
@@ -516,11 +538,11 @@ function reviewPage(initial) {
   const top = h("header", { class: "bar review-bar" });
 
   // Reference
-  const reference = viewer(request.references, "Reference");
-  reference.show(0);
+  const reference = request.references.length ? viewer(request.references, "Reference") : null;
+  reference?.show(0);
   const referencePane = h("section", { class: "pane reference-pane" },
     h("div", { class: "pane-head" }, h("h2", {}, "Reference")),
-    reference.stage, reference.strip,
+    reference ? [reference.stage, reference.strip] : h("div", { class: "stage waiting" }, "No reference was added."),
     request.notes && h("p", { class: "note" }, request.notes),
   );
 

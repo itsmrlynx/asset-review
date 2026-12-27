@@ -12,7 +12,7 @@ A reviewer posts requests there with reference videos and photos. You make each 
 ## Workflow
 1. GET ${site}/api/work returns {"work": [...]}: new requests ("requested") and ones that need another round ("changes_requested"), oldest first. If the list is empty, you are done.
 2. Take the first item. Read its title, its notes and ALL of its comments. Every comment names the version it is about. If it has "time", it is about that second of the video with that "media_id" in that version.
-3. Download and look at every file in "references". If you cannot watch video, look at that video's "stills": frames taken from it, each with its "time" in seconds. For another round, also look at your previous version's media.
+3. Download and look at every file in "references". The list can be empty; then work from the title and notes. If you cannot watch video, look at that video's "stills": frames taken from it, each with its "time" in seconds. For another round, also look at your previous version's media.
 4. Make or improve the asset. For another round, address every comment on the latest version, and keep what the reviewer already liked.
 5. Record a short video or take photos that show the result clearly, from similar angles to the reference. Check them yourself before you upload.
 6. Upload each file, then create one version with all of them. The request then becomes "ready" for review and leaves the work list.
