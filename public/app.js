@@ -131,6 +131,7 @@ const seen = {
 
 let filter = "all";
 let queue = null; // Request IDs that next/previous steps through, fixed while reviewing.
+let waiting = []; // IDs of all requests that are ready for review, refreshed with every review page.
 let renderCount = 0;
 
 function go(path) {
@@ -181,10 +182,10 @@ async function render() {
 }
 
 async function ensureQueue(id) {
-  if (queue?.includes(id)) return;
   const { requests } = await api("/api/requests");
-  const ready = requests.filter((r) => r.status === "ready").map((r) => r.id);
-  queue = ready.includes(id) ? ready : requests.map((r) => r.id);
+  waiting = requests.filter((r) => r.status === "ready").map((r) => r.id);
+  if (queue?.includes(id)) return;
+  queue = waiting.includes(id) ? waiting : requests.map((r) => r.id);
 }
 
 // ---------- Login ----------
@@ -685,11 +686,19 @@ function reviewPage(initial) {
         toast(message);
       });
     const isLatest = shownVersion === latest;
-    if (!latest) decisions.replaceChildren();
+    // Once there is nothing to decide here, the next request is the main thing to do.
+    const review = nextReview();
+    const following = review ?? queue[queue.indexOf(request.id) + 1];
+    const nextOnly = following !== undefined && request.status !== "ready"
+      ? [h("a", { class: "button primary", href: `/requests/${following}`, "data-nav": true },
+          review ? "Next review" : "Next request")]
+      : [];
+    if (!latest) decisions.replaceChildren(...nextOnly);
     else if (request.status === "approved") {
       decisions.replaceChildren(
         h("p", { class: "muted" }, "Finished and locked. Reopen it to allow new versions."),
         h("button", { class: "button", onclick: act("reopen", "Reopened, ready for review") }, "Reopen"),
+        ...nextOnly,
       );
     } else if (!isLatest) {
       decisions.replaceChildren(
@@ -709,22 +718,36 @@ function reviewPage(initial) {
               "Request changes")]
           : [h("p", { class: "muted" }, "Waiting for the agent's next version.")]),
         h("button", { class: "button approve", onclick: act("approve", "Approved") }, `Approve v${latest}`),
+        ...nextOnly,
       );
     }
   }
 
+  /** The next request in the queue that waits for review, or else any other one that does. */
+  function nextReview() {
+    const others = waiting.filter((id) => id !== request.id);
+    return queue.slice(queue.indexOf(request.id) + 1).find((id) => others.includes(id)) ?? others[0];
+  }
+
   function drawTop() {
+    const review = nextReview();
     const index = queue.indexOf(request.id);
     const step = (offset, label) => {
       const target = queue[index + offset];
       return target === undefined
-        ? h("button", { class: "button", disabled: true }, label)
+        ? h("button", { class: "button", disabled: true, title: "No more requests in this direction" }, label)
         : h("a", { class: "button", href: `/requests/${target}`, "data-nav": true, rel: offset > 0 ? "next" : "prev" }, label);
     };
     top.replaceChildren(
       h("a", { href: "/", "data-nav": true, class: "button quiet" }, "All requests"),
       h("span", { class: "position" }, `${index + 1} of ${queue.length}`),
-      h("nav", { class: "steps", "aria-label": "Requests" }, step(-1, "Previous"), step(1, "Next")),
+      h("nav", { class: "steps", "aria-label": "Requests" }, 
+        step(-1, "Previous"),
+        step(1, "Next request"),
+        review === undefined
+          ? h("button", { class: "button", disabled: true, title: "Nothing else is waiting for review" }, "Next review")
+          : h("a", { class: "button", href: `/requests/${review}`, "data-nav": true }, "Next review"),
+      ),
     );
     heading.replaceChildren(h("h1", {}, request.title), pill(request.status));
   }

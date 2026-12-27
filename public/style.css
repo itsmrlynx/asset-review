@@ -93,6 +93,8 @@ label, .label { font-weight: 600; }
 
 /* Review */
 .review { padding: 16px 16px 32px; }
+/* Always in view, so the next request is one click away. */
+.review-bar { position: sticky; top: 0; z-index: 5; }
 .position { color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .steps { display: flex; gap: 8px; }
 .review-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 14px; }
@@ -146,6 +148,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   .comments { max-height: none; }
 }
 @media (max-width: 640px) {
+  .review-bar { flex-wrap: wrap; }
+  .steps { flex: 1 0 100%; }
+  .steps .button { flex: 1 1 auto; padding: 0 8px; }
   .home { padding-top: 24px; }
   .row { flex-wrap: wrap; }
   .row .pill { flex-basis: 100%; }
