@@ -69,6 +69,13 @@ label, .label { font-weight: 600; }
 .files li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .file-name { overflow-wrap: anywhere; }
 
+.help { display: grid; gap: 8px; }
+.help ul { padding-left: 20px; list-style: disc; }
+.help a, .imports a { color: var(--accent); }
+.imports li { display: flex; align-items: center; gap: 12px; padding: 12px; }
+.imports .done .button, .imports.working .button { visibility: hidden; }
+.import-notes { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+
 /* Home */
 .home { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
 .summary { display: grid; gap: 16px; margin-bottom: 32px; }

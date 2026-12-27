@@ -1,5 +1,6 @@
 import { agentPrompt } from "/agent-prompt.js";
 import { prepare } from "/media-prep.js";
+import { requestsFromZip } from "/zip.js";
 
 const app = document.getElementById("app");
 const STATUS = {
@@ -53,6 +54,9 @@ const pill = (status) => h("span", { class: `pill ${status}` }, STATUS[status]);
 
 class LoggedOut extends Error {}
 
+/** Marks an error that would hit every other request in a zip as well. */
+const stopsImport = (error) => Object.assign(error, { stopsImport: true });
+
 async function api(path, body) {
   const options = body && {
     method: "POST",
@@ -63,7 +67,7 @@ async function api(path, body) {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new Error("No connection. Check your internet and try again.");
+    throw stopsImport(new Error("No connection. Check your internet and try again."));
   }
   const data = await response.json().catch(() => ({}));
   if (response.status === 401 && path !== "/api/login") throw new LoggedOut();
@@ -83,11 +87,14 @@ function uploadFile(blob, onProgress = () => {}) {
     request.responseType = "json";
     request.setRequestHeader("Content-Type", blob.type);
     request.upload.onprogress = (event) => onProgress(event.loaded / event.total);
-    request.onerror = () => reject(new Error("The upload was interrupted. Try again."));
+    request.onerror = () => reject(stopsImport(new Error("The upload was interrupted. Try again.")));
     request.onload = () => {
       if (request.status === 201) resolve(request.response.id);
       else if (request.status === 401) reject(new LoggedOut());
-      else reject(new Error(request.response?.error ?? `Upload failed with error ${request.status}.`));
+      else {
+        const error = new Error(request.response?.error ?? `Upload failed with error ${request.status}.`);
+        reject([429, 507].includes(request.status) ? stopsImport(error) : error);
+      }
     };
     request.send(blob);
   });
@@ -157,6 +164,9 @@ async function render() {
     if (path === "/new") {
       await api("/api/requests"); // Only to ask for the password before anything is typed.
       page = newPage();
+    } else if (path === "/import") {
+      await api("/api/requests");
+      page = importPage();
     } else if (id) {
       const [request] = await Promise.all([api(`/api/requests/${id}`), ensureQueue(Number(id))]);
       page = reviewPage(request);
@@ -305,6 +315,7 @@ function homePage(requests, storage) {
         h("div", { class: "actions" },
           ready.length > 0 && h("button", { class: "button primary", onclick: start }, "Start reviewing"),
           h("a", { href: "/new", "data-nav": true, class: ready.length ? "button" : "button primary" }, "New request"),
+          h("a", { href: "/import", "data-nav": true, class: "button" }, "Import zip"),
           h("button", { class: "button", onclick: copy }, "Copy agent prompt"),
         ),
       ),
@@ -332,8 +343,25 @@ function showPrompt(prompt) {
 
 // ---------- New request ----------
 
+/**
+ * Uploads a prepared file with its stills and returns the reference for the API.
+ * Finished uploads are remembered on the item, so trying again after a failure continues where it stopped.
+ */
+async function uploadReference(item, setStatus) {
+  const percent = (part) => setStatus(`Uploading ${Math.round(part * 100)}%`);
+  percent(0);
+  item.uploadedId ??= await uploadFile(item.prepared.blob, percent);
+  item.uploadedStills ??= [];
+  for (const still of item.prepared.stills.slice(item.uploadedStills.length)) {
+    setStatus("Uploading still frames…");
+    item.uploadedStills.push({ id: await uploadFile(still.blob), time: still.time });
+  }
+  setStatus("Uploaded");
+  return { id: item.uploadedId, ...(item.uploadedStills.length && { stills: item.uploadedStills }) };
+}
+
 /** Resolves to true only if the user chooses to go on without a reference. */
-function confirmNoReference() {
+function confirmNoReference(question = "Create this request without a reference?") {
   return new Promise((resolve) => {
     const dialog = h("dialog", {
       "aria-labelledby": "confirm-title",
@@ -342,7 +370,7 @@ function confirmNoReference() {
         resolve(dialog.returnValue === "yes");
       },
     },
-      h("h2", { id: "confirm-title" }, "Create this request without a reference?"),
+      h("h2", { id: "confirm-title" }, question),
       h("p", {}, "The agent will only have your title and notes to work from."),
       h("div", { class: "actions" },
         h("button", { type: "button", class: "button primary", onclick: () => dialog.close() }, "Go back and add one"),
@@ -412,20 +440,6 @@ function newPage() {
     }
   }
 
-  // Finished uploads are remembered, so trying again after a failure continues where it stopped.
-  async function uploadItem(item) {
-    const percent = (part) => setStatus(item, `Uploading ${Math.round(part * 100)}%`);
-    percent(0);
-    item.uploadedId ??= await uploadFile(item.prepared.blob, percent);
-    item.uploadedStills ??= [];
-    for (const still of item.prepared.stills.slice(item.uploadedStills.length)) {
-      setStatus(item, "Uploading still frames…");
-      item.uploadedStills.push({ id: await uploadFile(still.blob), time: still.time });
-    }
-    setStatus(item, "Uploaded");
-    return { id: item.uploadedId, ...(item.uploadedStills.length && { stills: item.uploadedStills }) };
-  }
-
   const submit = (event) => {
     event.preventDefault();
     run(button, async () => {
@@ -436,7 +450,7 @@ function newPage() {
         await Promise.all(chosen.map((item) => item.ready));
         if (chosen.some((item) => !item.prepared)) throw new Error("Remove the files that cannot be used first.");
         const references = [];
-        for (const item of chosen) references.push(await uploadItem(item));
+        for (const item of chosen) references.push(await uploadReference(item, (message) => setStatus(item, message)));
         const created = await api("/api/requests", { title: title.value, notes: notes.value, references });
         seen.mark(created);
         queue = null;
@@ -474,6 +488,166 @@ function newPage() {
   return [
     h("header", { class: "bar" }, h("a", { href: "/", "data-nav": true, class: "button quiet" }, "All requests")),
     h("main", { class: "narrow" }, h("h1", {}, "New request"), form),
+  ];
+}
+
+// ---------- Import a zip with many requests ----------
+
+function importPage() {
+  document.title = "Import zip · Asset review";
+  let rows = []; // { request, items, status, element, done }
+  let working = false;
+
+  const list = h("ul", { class: "list imports" });
+  const summary = h("p", { role: "status" });
+  const button = h("button", { type: "button", class: "button primary", onclick: () => run(button, createAll) });
+  const picker = h("input", {
+    type: "file", id: "files", accept: ".zip,application/zip",
+    onchange: () => {
+      open(picker.files[0]);
+      picker.value = "";
+    },
+  });
+  const drop = h("label", {
+    for: "files", class: "drop",
+    ondragover: (event) => {
+      event.preventDefault();
+      drop.classList.add("over");
+    },
+    ondragleave: () => drop.classList.remove("over"),
+    ondrop: (event) => {
+      event.preventDefault();
+      drop.classList.remove("over");
+      open(event.dataTransfer.files[0]);
+    },
+  },
+    h("strong", {}, "Choose a zip file"),
+    h("span", { class: "muted" }, "You can check everything before it is created."),
+  );
+
+  const remaining = () => rows.filter((row) => !row.done);
+  const draw = () => {
+    const left = remaining().length;
+    const done = rows.length - left;
+    list.hidden = summary.hidden = !rows.length;
+    button.hidden = !left;
+    button.textContent = `Create ${left} ${left === 1 ? "request" : "requests"}`;
+    summary.textContent = done ? `${done} of ${rows.length} created` : `${rows.length} found in the zip`;
+  };
+  const setStatus = (row, message, isError = false) => {
+    row.status.textContent = message;
+    row.status.classList.toggle("form-error", isError);
+  };
+
+  async function open(file) {
+    if (!file || working) return;
+    try {
+      const requests = await requestsFromZip(file);
+      rows = requests.map((request) => {
+        const row = { request, items: [], done: false, status: h("span", { class: "muted" }) };
+        const count = request.files.length;
+        setStatus(row, count ? `${count} ${count === 1 ? "reference" : "references"}` : "No reference");
+        row.element = h("li", {},
+          h("span", { class: "row-text" },
+            h("span", { class: "row-title" }, request.title),
+            request.notes ? h("span", { class: "import-notes" }, request.notes) : h("span", { class: "muted" }, "No notes"),
+            request.warnings.map((warning) => h("span", { class: "form-error" }, warning)),
+            row.status,
+          ),
+          h("button", {
+            type: "button", class: "button quiet", "aria-label": `Leave out ${request.title}`,
+            onclick: () => {
+              if (working) return;
+              rows = rows.filter((other) => other !== row);
+              row.element.remove();
+              draw();
+            },
+          }, "Leave out"),
+        );
+        return row;
+      });
+      list.replaceChildren(...rows.map((row) => row.element));
+      draw();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+
+  async function createOne(row) {
+    const references = [];
+    for (const [index, file] of row.request.files.entries()) {
+      const label = `File ${index + 1} of ${row.request.files.length}: `;
+      const item = (row.items[index] ??= {});
+      if (!item.prepared) {
+        setStatus(row, `${label}preparing…`);
+        item.prepared = await prepare(await file.load());
+      }
+      references.push(await uploadReference(item, (message) => setStatus(row, label + message.toLowerCase())));
+    }
+    const { title, notes } = row.request;
+    seen.mark(await api("/api/requests", { title, notes, references }));
+    row.done = true;
+    row.items = []; // Frees the memory.
+    row.element.classList.add("done");
+    setStatus(row, "Created");
+  }
+
+  async function createAll() {
+    const empty = remaining().filter((row) => !row.request.files.length).length;
+    const question = `Create ${empty} of these requests without a reference?`;
+    if (empty && !(await confirmNoReference(question))) return;
+    working = drop.inert = true;
+    list.classList.add("working");
+    let failed = 0;
+    try {
+      // In order, so the agent works through them in the same order.
+      for (const row of remaining()) {
+        try {
+          await createOne(row);
+        } catch (error) {
+          setStatus(row, error.message, true);
+          // Logged out, a site limit or no connection: the others would fail as well.
+          if (error instanceof LoggedOut || error.stopsImport) throw error;
+          failed++;
+        }
+        draw();
+      }
+    } finally {
+      working = drop.inert = false;
+      list.classList.remove("working");
+      queue = null;
+    }
+    if (failed) toast(`${failed} could not be created. See the list for the reason.`, true);
+    else if (list.isConnected) {
+      toast("All requests created");
+      go("/");
+    }
+  }
+
+  // Warns before closing the tab halfway.
+  const warn = (event) => {
+    if (!list.isConnected) removeEventListener("beforeunload", warn);
+    else if (working) event.preventDefault();
+  };
+  addEventListener("beforeunload", warn);
+
+  draw();
+  return [
+    h("header", { class: "bar" }, h("a", { href: "/", "data-nav": true, class: "button quiet" }, "All requests")),
+    h("main", { class: "narrow" },
+      h("h1", {}, "Import many requests from a zip"),
+      h("div", { class: "help" },
+        h("p", {}, "Make one folder per request, then zip them together:"),
+        h("ul", {},
+          h("li", {}, "The folder name becomes the title."),
+          h("li", {}, "A text file in the folder, such as notes.txt, becomes the notes."),
+          h("li", {}, "Videos and photos in the folder become the references, up to 10."),
+        ),
+        h("p", {}, "A video or photo outside any folder becomes its own request. Its file name is the title."),
+        h("a", { href: "/example.zip", download: "example.zip" }, "Download an example zip"),
+      ),
+      picker, drop, summary, list, button,
+    ),
   ];
 }
 

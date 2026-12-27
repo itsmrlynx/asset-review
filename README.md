@@ -6,6 +6,24 @@ One Cloudflare Worker serves the site (`public/`) and the API (`src/`). Data is 
 
 The API is described in [docs/API.md](docs/API.md). To set up an agent, press **Copy agent prompt** on the home page.
 
+## Import many requests at once
+
+Press **Import zip** on the home page. Inside the zip, each folder is one request:
+
+```
+requests.zip
+  Wooden crate/
+    notes.txt        the notes (optional, .txt or .md)
+    front.png        references: up to 10 MP4, WebP, JPG or PNG files
+    spin.mp4
+  Stone arch/
+    notes.txt
+  lantern.png        no folder: its own request, titled "lantern"
+  lantern.txt        notes for lantern.png
+```
+
+You see a preview first. The browser unpacks the zip, so the usual photo shrinking, still frames and limits apply. At most 200 requests per zip.
+
 ## Run it locally
 
 Needs Node.js 22 or newer.
