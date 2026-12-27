@@ -144,6 +144,41 @@ async function deleteUnused(env: Env): Promise<void> {
     .run();
 }
 
+/** Deletes the files of requests approved long enough ago. Title, notes, versions and comments stay. */
+async function deleteApproved(env: Env): Promise<void> {
+  const hours = Number(env.DELETE_FILES_AFTER_HOURS || NaN);
+  if (!(hours >= 0)) return; // Not set: keep everything.
+  const now = Date.now();
+  // Marking comes first and in one step, so a request cannot be reopened while its files disappear.
+  await env.DB.prepare(
+    `UPDATE requests SET files_deleted_at = ?
+     WHERE status = 'approved' AND files_deleted_at IS NULL AND approved_at <= ?`,
+  )
+    .bind(new Date(now).toISOString(), new Date(now - hours * 3_600_000).toISOString())
+    .run();
+
+  // Also picks up files that a previous run could not finish.
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT r.id FROM requests r JOIN media m ON m.request_id = r.id
+     WHERE r.files_deleted_at IS NOT NULL LIMIT 100`,
+  ).all<{ id: number }>();
+  for (const { id } of results) {
+    const media = await env.DB.prepare("SELECT id FROM media WHERE request_id = ?").bind(id).all<{ id: string }>();
+    const keys = media.results.map((row) => row.id);
+    for (let i = 0; i < keys.length; i += 1000) await env.MEDIA.delete(keys.slice(i, i + 1000));
+    await env.DB.batch([
+      env.DB.prepare("UPDATE comments SET media_id = NULL WHERE request_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM media WHERE request_id = ?").bind(id),
+    ]);
+  }
+}
+
+/** Runs every hour, see "triggers" in wrangler.jsonc. */
+export async function cleanUp(env: Env): Promise<void> {
+  await deleteApproved(env);
+  await deleteUnused(env);
+}
+
 /** Returns null for "send the whole file" and "invalid" when the range lies outside the file. */
 function parseRange(header: string | null, size: number): { offset: number; length: number } | "invalid" | null {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");

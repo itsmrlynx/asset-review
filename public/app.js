@@ -45,6 +45,12 @@ function ago(iso) {
   return new Date(iso).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" });
 }
 
+/** "in 23 hours", for a moment in the future. */
+function until(iso) {
+  const minutes = Math.max(1, (new Date(iso) - Date.now()) / 60_000);
+  return minutes < 60 ? "within the hour" : relative.format(Math.round(minutes / 60), "hour");
+}
+
 function timecode(time) {
   const tenths = Math.floor(time * 10 + 0.001);
   const pad = String(Math.floor(tenths / 10) % 60).padStart(2, "0");
@@ -726,7 +732,8 @@ function reviewPage(initial) {
   reference?.show(0);
   const referencePane = h("section", { class: "pane reference-pane" },
     h("div", { class: "pane-head" }, h("h2", {}, "Reference")),
-    reference ? [reference.stage, reference.strip] : h("div", { class: "stage waiting" }, "No reference was added."),
+    reference ? [reference.stage, reference.strip] : h("div", { class: "stage waiting" },
+      request.files_deleted_at ? "Files were deleted after approval." : "No reference was added."),
     request.notes && h("p", { class: "note" }, request.notes),
   );
 
@@ -798,6 +805,16 @@ function reviewPage(initial) {
       );
       return;
     }
+    if (!version.media.length) {
+      result = null;
+      trackVideo(null);
+      versionPane.replaceChildren(
+        h("div", { class: "pane-head" }, h("h2", {}, "Result"), tabs),
+        h("div", { class: "stage waiting" }, "Files were deleted after approval."),
+        h("p", { class: "note" }, version.note, h("span", { class: "muted" }, ` ${ago(version.created_at)}`)),
+      );
+      return;
+    }
     result = viewer(version.media, `Version ${number}`);
     result.stage.addEventListener("video", (event) => trackVideo(event.detail));
     result.show(Math.max(0, version.media.findIndex((m) => m.id === mediaId)));
@@ -838,7 +855,8 @@ function reviewPage(initial) {
                   h("p", { class: "comment-meta" },
                     h("strong", {}, c.author === "agent" ? "Agent" : "Reviewer"),
                     h("span", { class: "muted" }, ago(c.created_at)),
-                    c.time !== null && h("button", {
+                    c.time !== null && !c.media_id && h("span", { class: "timecode muted" }, timecode(c.time)),
+                    c.time !== null && c.media_id && h("button", {
                       type: "button", class: "timecode link",
                       "aria-label": `Go to ${timecode(c.time)} in version ${c.version}`,
                       onclick: () => jumpTo(c),
@@ -878,11 +896,16 @@ function reviewPage(initial) {
       : [];
     if (!latest) decisions.replaceChildren(...nextOnly);
     else if (request.status === "approved") {
-      decisions.replaceChildren(
-        h("p", { class: "muted" }, "Finished and locked. Reopen it to allow new versions."),
-        h("button", { class: "button", onclick: act("reopen", "Reopened, ready for review") }, "Reopen"),
+      decisions.replaceChildren(...[
+        h("p", { class: "muted" }, request.files_deleted_at
+          ? "Finished. The videos and photos were deleted to save space. The notes and comments are kept."
+          : request.files_delete_at
+            ? `Finished and locked. Its videos and photos will be deleted ${until(request.files_delete_at)}. Reopen it to keep them.`
+            : "Finished and locked. Reopen it to allow new versions."),
+        !request.files_deleted_at &&
+          h("button", { class: "button", onclick: act("reopen", "Reopened, ready for review") }, "Reopen"),
         ...nextOnly,
-      );
+      ].filter(Boolean));
     } else if (!isLatest) {
       decisions.replaceChildren(
         h("p", { class: "muted" }, `You are looking at an old version. Switch to v${latest} to decide.`),

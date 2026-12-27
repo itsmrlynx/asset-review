@@ -30,6 +30,8 @@ Send `Authorization: Bearer <password>` with every call, including media downloa
   "url": "https://SITE/requests/1",
   "created_at": "2026-01-01T10:00:00.000Z",
   "updated_at": "2026-01-02T10:00:00.000Z",
+  "files_delete_at": null,
+  "files_deleted_at": null,
   "references": [
     {
       "id": "UUID", "kind": "video", "type": "video/mp4", "size": 123456, "url": "https://SITE/media/UUID",
@@ -46,6 +48,7 @@ Send `Authorization: Bearer <password>` with every call, including media downloa
 ```
 
 - `status` is `requested`, `ready`, `changes_requested` or `approved` (shown as "Finished").
+- `files_delete_at` is when the files of an approved request will be deleted, `files_deleted_at` when that happened. Both can be `null`. Afterwards `references` and `media` are empty and the request cannot be reopened.
 - `stills` are frames of a reference video, for agents that cannot watch video. `time` is in seconds.
 - A comment's `time` and `media_id` are `null` unless it is pinned to a moment in a video.
 

@@ -12,6 +12,8 @@ type RequestRow = {
   last_event: string;
   created_at: string;
   updated_at: string;
+  approved_at: string | null;
+  files_deleted_at: string | null;
 };
 type VersionRow = { id: string; request_id: number; number: number; note: string; created_at: string };
 type MediaRow = {
@@ -39,6 +41,13 @@ const MAX_MEDIA = 10;
 const MAX_STILLS = 8;
 
 const now = () => new Date().toISOString();
+
+/** When the files of a request will be deleted, or null if that is not planned. */
+function filesDeleteAt(env: Env, request: RequestRow): string | null {
+  const hours = Number(env.DELETE_FILES_AFTER_HOURS || NaN);
+  if (request.status !== "approved" || !request.approved_at || request.files_deleted_at || !(hours >= 0)) return null;
+  return new Date(Date.parse(request.approved_at) + hours * 3_600_000).toISOString();
+}
 
 // ---------- Reading ----------
 
@@ -77,6 +86,8 @@ async function loadRequests(env: Env, origin: string, where: string, ...binds: u
       url: `${origin}/requests/${request.id}`,
       created_at: request.created_at,
       updated_at: request.updated_at,
+      files_delete_at: filesDeleteAt(env, request),
+      files_deleted_at: request.files_deleted_at,
       references: files
         .filter((m) => !m.version_id && !m.still_of)
         .map((m) => ({
@@ -299,6 +310,9 @@ export async function changeStatus(request: Request, env: Env, origin: string, i
   if (!action.from.includes(current.status) || latest === undefined) {
     throw new HttpError(409, "The request changed in the meantime, so this is no longer possible.");
   }
+  if (current.files_deleted_at) {
+    throw new HttpError(409, "The files were deleted after approval, so this can no longer be reopened.");
+  }
   if (body.version !== latest) {
     throw new HttpError(409, `The latest version is v${latest}. Look at it before you decide.`);
   }
@@ -313,8 +327,9 @@ export async function changeStatus(request: Request, env: Env, origin: string, i
   }
 
   const update = env.DB.prepare(
-    `UPDATE requests SET status = ?1, last_event = ?2, updated_at = ?3
-     WHERE id = ?4 AND status = ?5 AND (SELECT MAX(number) FROM versions WHERE request_id = ?4) = ?6`,
+    `UPDATE requests SET status = ?1, last_event = ?2, updated_at = ?3,
+       approved_at = CASE WHEN ?1 = 'approved' THEN ?3 END
+     WHERE id = ?4 AND status = ?5 AND files_deleted_at IS NULL AND (SELECT MAX(number) FROM versions WHERE request_id = ?4) = ?6`,
   ).bind(action.to, action.event, at, id, current.status, latest);
   const results = await env.DB.batch([...statements, update]);
   if (!results.at(-1)?.meta.changes) {

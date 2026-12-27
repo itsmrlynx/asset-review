@@ -1,6 +1,6 @@
 import { authenticate, checkPassword, clearedCookie, sessionCookie } from "./auth";
 import { HttpError, json, readJson } from "./http";
-import { serveMedia, upload } from "./media";
+import { cleanUp, serveMedia, upload } from "./media";
 import {
   addComment,
   addVersion,
@@ -74,5 +74,8 @@ export default {
       console.error(error);
       return json({ error: "Something went wrong on the server." }, 500);
     }
+  },
+  async scheduled(_controller, env) {
+    await cleanUp(env);
   },
 } satisfies ExportedHandler<Env>;

@@ -71,4 +71,5 @@ To change the password: `npx wrangler secret put SITE_PASSWORD`. This logs out e
 - Wrong passwords: after 5 in a row from one connection, it has to wait 30 seconds, doubling up to 15 minutes. During the wait even the right password is refused.
 - The browser login counts as the reviewer and the bearer token as the agent, and the server refuses decisions from the agent. Both use the same password, so this prevents mistakes, not a deliberate misuse.
 - To keep R2 free, the site stops itself at 8 GB of files in total, 25,000 writes a day and 250,000 reads a day. That stays below the free 10 GB, 1 million writes and 10 million reads a month. The limits are in `wrangler.jsonc`. They count only what this site does, not other R2 buckets, the dashboard or Wrangler.
+- The videos and photos of a finished request are deleted 24 hours after approval, by a check that runs every hour. Title, notes and comments stay. Reopening in time cancels it. Change `DELETE_FILES_AFTER_HOURS` in `wrangler.jsonc` to adjust it, or set it to `""` to keep files.
 - Uploads that are never used in a request or version are deleted after a day.
