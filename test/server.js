@@ -17,7 +17,7 @@ const freePort = () =>
     });
   });
 
-export async function startServer() {
+export async function startServer(...extraArgs) {
   const dir = mkdtempSync(join(tmpdir(), "asset-review-test-"));
   const envFile = join(dir, "vars");
   writeFileSync(envFile, `SITE_PASSWORD="${PASSWORD}"\n`);
@@ -25,7 +25,7 @@ export async function startServer() {
   execFileSync(wrangler, ["d1", "migrations", "apply", "DB", "--local", ...state], { cwd, stdio: "pipe" });
 
   const [port, inspector] = [await freePort(), await freePort()];
-  const args = ["dev", "--port", port, "--inspector-port", inspector, "--env-file", envFile, ...state];
+  const args = ["dev", "--port", port, "--inspector-port", inspector, "--env-file", envFile, ...state, ...extraArgs];
   const child = spawn(wrangler, args.map(String), { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let log = "";
   child.stdout.on("data", (data) => (log += data));

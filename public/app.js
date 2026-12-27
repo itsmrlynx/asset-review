@@ -161,7 +161,8 @@ async function render() {
       const [request] = await Promise.all([api(`/api/requests/${id}`), ensureQueue(Number(id))]);
       page = reviewPage(request);
     } else {
-      page = homePage((await api("/api/requests")).requests);
+      const { requests, storage } = await api("/api/requests");
+      page = homePage(requests, storage);
     }
     if (!isCurrent()) return;
     app.replaceChildren(...page);
@@ -226,7 +227,7 @@ function showLogin() {
 
 // ---------- Home ----------
 
-function homePage(requests) {
+function homePage(requests, storage) {
   const ready = requests.filter((r) => r.status === "ready");
   document.title = ready.length ? `(${ready.length}) Asset review` : "Asset review";
 
@@ -309,6 +310,8 @@ function homePage(requests) {
       ),
       chips,
       list,
+      h("p", { class: "muted storage" },
+        `Storage: ${(storage.used / 1e9).toFixed(2)} of ${storage.limit / 1e9} GB used`),
     ),
   ];
 }

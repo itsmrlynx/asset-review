@@ -48,6 +48,17 @@ async function isH264(env: Env, key: string, size: number): Promise<boolean> {
   return false;
 }
 
+/** Total size of all stored files, and the limit, in bytes. */
+export async function storage(env: Env): Promise<{ used: number; limit: number }> {
+  const row = await env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS used FROM media").first<{ used: number }>();
+  return { used: row?.used ?? 0, limit: Number(env.MAX_STORAGE_GB) * 1e9 };
+}
+
+async function hasRoom(env: Env, size: number): Promise<boolean> {
+  const { used, limit } = await storage(env);
+  return used + size <= limit; // Also false if the limit is missing or not a number.
+}
+
 /** POST /api/uploads: the raw file is the request body and is streamed straight to R2. */
 export async function upload(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const size = Number(request.headers.get("Content-Length") ?? NaN);
@@ -56,6 +67,12 @@ export async function upload(request: Request, env: Env, ctx: ExecutionContext):
   if (size > MAX_VIDEO_BYTES) throw new HttpError(413, "Files can be at most 50 MB for a video and 10 MB for a photo.");
   if (size > MAX_PHOTO_BYTES && request.headers.get("Content-Type")?.startsWith("image/")) {
     throw new HttpError(413, "Photos can be at most 10 MB.");
+  }
+  if (!(await hasRoom(env, size))) {
+    await deleteUnused(env);
+    if (!(await hasRoom(env, size))) {
+      throw new HttpError(507, `The site's ${env.MAX_STORAGE_GB} GB storage limit is reached. Nothing was uploaded.`);
+    }
   }
 
   const id = crypto.randomUUID();

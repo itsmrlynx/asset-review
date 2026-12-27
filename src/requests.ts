@@ -1,4 +1,5 @@
 import type { Role } from "./auth";
+import { storage } from "./media";
 import { type Body, HttpError, json, readJson, seconds, text } from "./http";
 
 type Status = "requested" | "ready" | "changes_requested" | "approved";
@@ -127,7 +128,7 @@ export async function listRequests(env: Env): Promise<Response> {
         ORDER BY version_id IS NOT NULL, position LIMIT 1) AS cover
      FROM requests r ORDER BY r.updated_at DESC, r.id DESC`,
   ).all();
-  return json({ requests: results });
+  return json({ requests: results, storage: await storage(env) });
 }
 
 // ---------- Writing ----------

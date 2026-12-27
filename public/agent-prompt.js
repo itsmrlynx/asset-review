@@ -37,6 +37,8 @@ POST /api/uploads
 POST /api/requests/{id}/versions
   {"note": "what this version shows and what changed", "media": ["upload id", "..."]}
   Creates the next version (v1, v2, ...). The note is required. 409 means the request is locked or the upload was already used.
+
+If an upload answers 507, the site is full: stop and tell your user.
 POST /api/requests/{id}/comments
   {"text": "..."}, optionally with "version", "time" and "media_id". Only for a question or remark that does not fit in the version note. Needs at least one version.
 
