@@ -1,0 +1,15 @@
+node_modules/
+.wrangler/
+.dev.vars*
+!.dev.vars.example
+.env*
+worker-configuration.d.ts
+
+# Media belongs in R2, never in Git
+*.mp4
+*.mov
+*.webm
+*.webp
+*.jpg
+*.jpeg
+*.png

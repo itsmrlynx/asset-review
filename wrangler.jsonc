@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "asset-review",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "assets": {
+    "directory": "./public/",
+    "not_found_handling": "single-page-application",
+    // Everything else is a static file that contains no data.
+    "run_worker_first": ["/api/*", "/media/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "asset-review",
+      // Paste the real ID here after `wrangler d1 create asset-review` (see README).
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "asset-review-media" }],
+  "secrets": { "required": ["SITE_PASSWORD"] },
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "asset-review",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "wrangler d1 migrations apply DB --local",
+    "dev": "wrangler dev",
+    "check": "wrangler types && tsc",
+    "test": "node --test test/*.test.js",
+    "migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
